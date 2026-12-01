@@ -1,6 +1,6 @@
 // project-c character_rig.tscn 생성·읽기. DOM 없이 브라우저와 Node에서 함께 씁니다.
 import { normalizeBones, normalizeAnimations, defaultBoneFor, defaultZIndex, applyRestPose } from './rig.js';
-import { boneWorldTransforms } from './rig-render.js';
+import { rigRestTransforms } from './rig-render.js';
 
 const DEG = Math.PI / 180;
 const SUPPORTED_NODES = new Set(['Node2D', 'Skeleton2D', 'Bone2D', 'Sprite2D', 'AnimationPlayer']);
@@ -133,7 +133,7 @@ export function makeGodotTscn(project) {
   const bones = normalizeBones(project.bones), animations = normalizeAnimations(project.animations, bones);
   const paths = bonePaths(bones);
   const restBones = applyRestPose(bones, project.restPose).bones;
-  const restWorld = boneWorldTransforms(restBones);
+  const restWorld = rigRestTransforms(restBones);
   const animationEntries = Object.entries(animations);
   const extraPieces = (project.pieces || []).filter(piece => piece.slot === 'extra');
   const extraExtResources = [];

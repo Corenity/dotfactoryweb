@@ -4,7 +4,7 @@ import { toProject, parseProject, DEFAULT_BONES, applyRestPose } from './rig.js'
 import { makeGodotTscn, readGodotTscn, makeGodotSkeletonTscn, makeGodotAnimationLibrary } from './godot-tscn.js';
 import { createStoredZip, readStoredZip, textFromBytes } from './zip.js';
 import { normalizeSkeletonBones } from './skeleton.js';
-import { boneWorldTransforms } from './rig-render.js';
+import { rigRestTransforms } from './rig-render.js';
 import { sha256Hex } from './hash.js';
 import { toPreset } from './preset.js';
 import { CURRENT_PROFILE, currentCanvas } from './profile.js';
@@ -224,7 +224,7 @@ export function makeBundle({
 
     const bones = normalizeSkeletonBones(skeleton?.bones || DEFAULT_BONES);
     const restBones = applyRestPose(bones, restPose).bones;
-    const restWorld = boneWorldTransforms(restBones);
+    const restWorld = rigRestTransforms(restBones);
     const addedImages = new Set();
 
     for (const rawPreset of presets) {

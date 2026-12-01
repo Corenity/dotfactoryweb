@@ -55,17 +55,17 @@ export function boneWorldTransforms(value) {
   return result;
 }
 
-function restBonesFor(bones) {
+export function rigRestTransforms(bones) {
   // 뼈대 맞추기는 회전 중심을 그림의 관절 자리에 놓는 작업입니다. 현재 위치를 원래 자세로 삼아야
   // 위치를 고칠 때 조각은 제자리에 있고, 각도를 바꿀 때만 그 관절점을 중심으로 돕니다.
-  return bones.map(bone => ({ name: bone.name, parent: bone.parent, pos: [...bone.pos], angle: 90, length: bone.length }));
+  return boneWorldTransforms(bones.map(bone => ({ ...bone, angle: 90 })));
 }
 
 /** 현재 뼈가 원래 자세에서 얼마나 움직였는지 조각별 변환으로 만듭니다. */
 export function bonePoseTransforms(value, restValue = null) {
   const bones = normalizeBones(value);
   const restBones = restValue == null ? bones : normalizeBones(restValue);
-  const rest = boneWorldTransforms(restBonesFor(restBones));
+  const rest = rigRestTransforms(restBones);
   const posed = boneWorldTransforms(bones);
   const result = new Map();
   for (const bone of bones) result.set(bone.name, multiply(posed.get(bone.name).matrix, invert(rest.get(bone.name).matrix)));
@@ -116,7 +116,7 @@ export function composeRig(pieces, bones, width = currentCanvas()[0], height = c
   const normBones = normalizeBones(bones);
   const restNormBones = restBones == null ? normBones : normalizeBones(restBones);
   const posed = boneWorldTransforms(normBones);
-  const rest = boneWorldTransforms(restBonesFor(restNormBones));
+  const rest = rigRestTransforms(restNormBones);
   const out = new Uint8ClampedArray(width * height * 4);
   const ordered = sortRigPiecesByLayers(pieces, presetLayers, options).filter(piece => piece.image);
 

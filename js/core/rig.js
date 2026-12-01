@@ -1,6 +1,6 @@
 // 뼈 애니메이션 작업 파일 — 조각 목록 · 뼈대 트리 · 동작 키프레임을 저장하고 복원합니다.
 // 화면(DOM)을 쓰지 않는 순수 모듈로 Node 시험이 그대로 돌립니다.
-import { boneWorldTransforms, invert, multiply, pieceTransform, transformPoint, translate } from './rig-render.js';
+import { boneWorldTransforms, invert, multiply, pieceTransform, rigRestTransforms, transformPoint, translate } from './rig-render.js';
 import { CURRENT_PROFILE, currentCanvas } from './profile.js';
 
 export const SCHEMA = 'dotfactory-web/rig-1';
@@ -433,7 +433,7 @@ export function editRigBone({ bones, pieces = [], restPose = null } = {}, boneNa
   const beforeWorld = boneWorldTransforms(beforeBones);
   const afterWorld = boneWorldTransforms(afterBones);
   const beforeRestBones = restPose ? applyRestPose(beforeBones, restPose).bones : beforeBones;
-  const beforeRest = boneWorldTransforms(beforeRestBones);
+  const beforeRest = rigRestTransforms(beforeRestBones);
   const afterTarget = afterWorld.get(boneName);
 
   const fixedBones = linked ? afterBones : afterBones.map(bone => {
@@ -451,6 +451,7 @@ export function editRigBone({ bones, pieces = [], restPose = null } = {}, boneNa
   // rest가 편집 뒤 뼈를 따라가므로 모든 그림의 pos·rot을 새 뼈 기준으로 다시 계산합니다.
   // 링크 켜짐은 그 그림이 붙은 뼈의 월드 변화만큼 따라가고, 꺼짐은 편집 전 화면 자리를 지킵니다.
   const finalWorld = boneWorldTransforms(normalizedBones);
+  const finalRest = rigRestTransforms(normalizedBones);
   const fixedPieces = copiedPieces.map(piece => {
     const beforeBone = beforeWorld.get(piece.bone);
     const finalBone = finalWorld.get(piece.bone);
@@ -459,7 +460,8 @@ export function editRigBone({ bones, pieces = [], restPose = null } = {}, boneNa
     const desired = linked
       ? multiply(finalBone.matrix, multiply(invert(beforeBone.matrix), beforeMatrix))
       : beforeMatrix;
-    const local = multiply(invert(finalBone.matrix), multiply(desired, translate(finalBone.matrix[4], finalBone.matrix[5])));
+    const { x, y } = finalRest.get(piece.bone);
+    const local = multiply(invert(finalBone.matrix), multiply(desired, translate(x, y)));
     const parts = rigidParts(local, piece.rot);
     return {
       ...piece,
@@ -472,7 +474,7 @@ export function editRigBone({ bones, pieces = [], restPose = null } = {}, boneNa
 
 /**
  * 옛 rig-1 작업 자료의 초기값(restPose)이 뼈와 다를 때, 차이를 그림 pos·rot으로 옮기고
- * restPose를 현재 뼈와 같게 맞춥니다. 화면 결과(행렬)는 열기 전과 동일하게 유지됩니다.
+ * restPose를 현재 뼈와 같게 맞춥니다. 화면 위치는 pos·rot의 정수 반올림 범위에서 유지됩니다.
  */
 export function alignRigRestPose(project) {
   if (!project || typeof project !== 'object') return project;
@@ -493,14 +495,15 @@ export function alignRigRestPose(project) {
   }
 
   const beforeWorld = boneWorldTransforms(bones);
-  const beforeRest = boneWorldTransforms(applyRestPose(bones, normRest).bones);
+  const beforeRest = rigRestTransforms(applyRestPose(bones, normRest).bones);
+  const nextRest = rigRestTransforms(bones);
   const pieces = Array.isArray(project.pieces) ? project.pieces : [];
   const nextPieces = pieces.map(piece => {
     const boneEntry = beforeWorld.get(piece.bone);
     if (!boneEntry) return { ...piece };
     const beforeMatrix = pieceTransform(beforeWorld, beforeRest, piece.bone, piece.pos, piece.rot);
-    const boneMatrix = boneEntry.matrix;
-    const local = multiply(invert(boneMatrix), multiply(beforeMatrix, translate(boneMatrix[4], boneMatrix[5])));
+    const { x, y } = nextRest.get(piece.bone);
+    const local = multiply(invert(boneEntry.matrix), multiply(beforeMatrix, translate(x, y)));
     const parts = rigidParts(local, Number(piece.rot) || 0);
     return {
       ...piece,
