@@ -1,6 +1,6 @@
 // 다듬기 화면 — 한 손가락으로 칠하고, 두 손가락으로 옮기고, + · − 단추로 확대 · 축소합니다.
 // 대볼 그림은 합치기와 같이 그림 위에 반쯤 비치게 여러 장 얹어 맞춰 보는 데만 쓰고, 내려받기 · 합치기에 더하기에는 넣지 않습니다.
-import { blank, clone, getPixel, setPixel, floodFill, usedColors, rememberColor, isPointInside, dropColorToMine, forgetColor, shiftPixels, rotateImage, toHex, fromHex, History, KEY, dropKey, fillKey } from './core/paint.js';
+import { blank, clone, getPixel, setPixel, floodFill, usedColors, rememberColor, isPointInside, dropColorToMine, forgetColor, shiftPixels, toHex, fromHex, PaintHistory, createRotateState, cloneRotateState, invalidateRotateBase, previewRotate, KEY, dropKey, fillKey } from './core/paint.js';
 import { overlayGuides, guidesPixelAt, guideOpacity, moveGuide, GUIDE_OPACITY } from './core/assemble.js';
 import { drawPixels, pickFiles, readImageFile, readDataUrl, savePng, toPngDataUrl, baseName, mountDesktopCanvasPan, renderGuideList } from './io.js';
 import { selectRect, insideRect, lift, fillPiece, place, cropRect } from './core/select.js';
@@ -19,14 +19,14 @@ export function mountPaint(app) {
   const stage = $('#paint-stage');
   const canvas = $('#paint-canvas');
   const colorBtn = $('#paint-color-btn'), selectionColorBtn = $('#paint-selection-color'), colorPop = $('#paint-color-pop');
-  let image = null, name = '그림', history = new History();
+  let image = null, name = '그림', history = new PaintHistory();
   let guides = []; // { image, name, opacity, dx, dy, kind?: 'regions' }[]
   let selectedGuide = -1;
   let activeView = 'original';
   let mine = loadColors(); // 내 색: 다른 색에서 고른 색. 그림을 바꿔도 남습니다.
   let tool = 'pen', cell = 8, panX = 0, panY = 0;
   let strokeBefore = null, last = null;
-  let rotDragBefore = null;
+  let rotDragBefore = null, rotState = createRotateState(), rotPivot = null;
   // 선택: marquee 는 네모를 긋는 중({ from, rect }), sel 은 떼어 낸 칸({ x, y, w, h, base, piece, before, drag }).
   // 선택 중 image 는 늘 base 위에 piece 를 얹은 모습이라 내려받기 · 자동 보관은 보이는 그대로 담습니다.
   let marquee = null, sel = null;
@@ -66,10 +66,25 @@ export function mountPaint(app) {
   }
   function clearGuides() { guides = []; selectedGuide = -1; }
 
+  function syncRotateControls() {
+    const v = String(rotState.angle);
+    $('#paint-rot-slider').value = v;
+    $('#paint-rot-angle').value = v;
+  }
+
   function resetRotateControls() {
     rotDragBefore = null;
-    $('#paint-rot-slider').value = '0';
-    $('#paint-rot-angle').value = '0';
+    rotState = createRotateState();
+    syncRotateControls();
+  }
+
+  function currentPivot() {
+    if (!image) return null;
+    if (!rotPivot) return { x: (image.width - 1) / 2, y: (image.height - 1) / 2 };
+    return {
+      x: Math.max(0, Math.min(image.width - 1, rotPivot.x)),
+      y: Math.max(0, Math.min(image.height - 1, rotPivot.y)),
+    };
   }
 
   function render() {
@@ -84,6 +99,7 @@ export function mountPaint(app) {
     drawPixels(canvas, guides.length ? overlayGuides(image, guides) : image, cell, toHex(KEY));
     if (cell >= 8) drawGrid();
     drawSelection();
+    drawPivot();
     canvas.style.transform = `translate(${panX}px, ${panY}px)`;
     $('#paint-zoom').textContent = `${cell}배`;
     $('#paint-zoom-out').disabled = cell <= ZOOM_STEPS[0];
@@ -119,6 +135,41 @@ export function mountPaint(app) {
     ctx.restore();
   }
 
+  // 기준점 도구를 고른 동안에만 그림판 위에 회전 기준점(십자·점)을 그립니다. 저장·보관·합치기 그림에는 들어가지 않습니다.
+  function drawPivot() {
+    if (tool !== 'pivot' || !image) return;
+    const pivot = currentPivot();
+    if (!pivot) return;
+    const ctx = canvas.getContext('2d');
+    const px = (pivot.x + 0.5) * cell;
+    const py = (pivot.y + 0.5) * cell;
+    const arm = Math.max(5, Math.min(10, Math.round(cell * 0.45)));
+    const dot = Math.max(2, Math.min(4, Math.round(cell * 0.16)));
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(px - arm, py); ctx.lineTo(px + arm, py);
+    ctx.moveTo(px, py - arm); ctx.lineTo(px, py + arm);
+    ctx.stroke();
+    ctx.strokeStyle = '#ffdf4d';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(px - arm, py); ctx.lineTo(px + arm, py);
+    ctx.moveTo(px, py - arm); ctx.lineTo(px, py + arm);
+    ctx.stroke();
+    ctx.fillStyle = '#000';
+    ctx.beginPath();
+    ctx.arc(px, py, dot + 1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffdf4d';
+    ctx.beginPath();
+    ctx.arc(px, py, dot, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
   function renderSelectionBar() {
     $('#paint-selection-actions').hidden = !sel;
     if (sel) $('#paint-pos').textContent = `선택 ${sel.w}×${sel.h} · x ${sel.x} · y ${sel.y}`;
@@ -131,7 +182,7 @@ export function mountPaint(app) {
     const { before } = sel;
     sel = null;
     $('#paint-pos').textContent = '';
-    if (!sameImage(before, image)) { history.push(before); changed(); } else render();
+    if (!sameImage(before, image)) { history.push(before, rotState); rotState = invalidateRotateBase(rotState); changed(); } else render();
   }
 
   function moveSelection(x, y) {
@@ -149,11 +200,12 @@ export function mountPaint(app) {
     const before = clone(image), piece = fillPiece(sel.piece, rgba);
     const next = place(sel.base, piece, sel.x, sel.y);
     if (sameImage(before, next)) return;
-    if (!sameImage(sel.before, before)) history.push(sel.before);
-    history.push(before);
+    if (!sameImage(sel.before, before)) history.push(sel.before, rotState);
+    history.push(before, rotState);
     sel.piece = piece;
     image = next;
     sel.before = clone(image);
+    rotState = invalidateRotateBase(rotState);
     changed();
   }
 
@@ -309,6 +361,7 @@ export function mountPaint(app) {
     if (next !== 'select') dropSelection();
     tool = next;
     for (const b of document.querySelectorAll('[data-tool]')) b.setAttribute('aria-pressed', String(b.dataset.tool === tool));
+    render();
   }
 
   function cellAt(clientX, clientY) {
@@ -330,16 +383,28 @@ export function mountPaint(app) {
     }
   }
 
+  function setPivotAt(at) {
+    if (!inside(at)) return;
+    if (!rotPivot || rotPivot.x !== at[0] || rotPivot.y !== at[1]) {
+      rotPivot = { x: at[0], y: at[1] };
+      rotState = invalidateRotateBase(rotState);
+    }
+    $('#paint-pos').textContent = `기준점 x ${at[0]} · y ${at[1]}`;
+    render();
+  }
+
   function strokeStart(at) {
     strokeBefore = clone(image);
     last = at;
     if (tool === 'select') { selectStart(at); return; }
+    if (tool === 'pivot') { setPivotAt(at); return; }
     if (tool === 'pen' || tool === 'eraser') { line(at, at, tool === 'pen' ? color() : [0, 0, 0, 0]); render(); }
   }
 
   function strokeMove(at) {
     if (!strokeBefore || !last) return;
     if (tool === 'select') { selectMove(at); return; }
+    if (tool === 'pivot') { setPivotAt(at); return; }
     if (tool === 'pen' || tool === 'eraser') { line(last, at, tool === 'pen' ? color() : [0, 0, 0, 0]); render(); }
     last = at;
   }
@@ -354,7 +419,8 @@ export function mountPaint(app) {
       if (px?.[3]) { setColor(toHex(px)); app.toast(`색을 골랐습니다 ${toHex(px)}`); setTool('pen'); }
     }
     if (!sameImage(strokeBefore, image)) {
-      history.push(strokeBefore);
+      history.push(strokeBefore, rotState);
+      rotState = invalidateRotateBase(rotState);
       changed();
     }
     strokeBefore = null;
@@ -480,8 +546,18 @@ export function mountPaint(app) {
   $('#paint-selection-fill').addEventListener('click', () => editSelection(color()));
   $('#paint-selection-erase').addEventListener('click', () => editSelection([0, 0, 0, 0]));
   // 선택 중에 되돌리면 먼저 내려놓으니, 옮긴 것 전체가 한 번에 되돌아갑니다.
-  $('#paint-undo').addEventListener('click', () => { resetRotateControls(); dropSelection(); const prev = history.undo(image); if (prev) { image = prev; changed(); } });
-  $('#paint-redo').addEventListener('click', () => { resetRotateControls(); dropSelection(); const next = history.redo(image); if (next) { image = next; changed(); } });
+  $('#paint-undo').addEventListener('click', () => {
+    rotDragBefore = null;
+    dropSelection();
+    const prev = history.undo(image, rotState);
+    if (prev) { image = prev.image; rotState = prev.rot; syncRotateControls(); changed(); }
+  });
+  $('#paint-redo').addEventListener('click', () => {
+    rotDragBefore = null;
+    dropSelection();
+    const next = history.redo(image, rotState);
+    if (next) { image = next.image; rotState = next.rot; syncRotateControls(); changed(); }
+  });
   $('#paint-fit').addEventListener('click', fit);
   $('#paint-open').addEventListener('click', async () => {
     const [file] = await pickFiles({ accept: 'image/png' });
@@ -550,24 +626,30 @@ export function mountPaint(app) {
     if (sel) { if (moveSelection(sel.x + dx, sel.y + dy)) changed(); return; }
     const next = shiftPixels(image, dx, dy);
     if (sameImage(image, next)) return;
-    history.push(image);
+    history.push(image, rotState);
     image = next;
+    rotState = invalidateRotateBase(rotState);
     changed();
   });
   function applyRotate(deg) {
     if (!image) { resetRotateControls(); return; }
     const angle = Number(deg);
-    if (!Number.isFinite(angle)) { resetRotateControls(); return; }
+    if (!Number.isFinite(angle)) { syncRotateControls(); return; }
     dropSelection();
-    const before = rotDragBefore || clone(image);
-    const next = rotateImage(before, angle);
-    resetRotateControls();
-    if (!sameImage(before, next)) {
-      history.push(before);
-      image = next;
+    const before = rotDragBefore || { image: clone(image), rot: cloneRotateState(rotState) };
+    rotDragBefore = null;
+    const res = previewRotate(before.rot, before.image, angle, currentPivot());
+    if (!res) { image = before.image; rotState = before.rot; syncRotateControls(); render(); return; }
+    if (!sameImage(before.image, res.image)) {
+      history.push(before.image, before.rot);
+      image = res.image;
+      rotState = res.state;
+      syncRotateControls();
       changed();
     } else {
-      image = before;
+      image = before.image;
+      rotState = before.rot;
+      syncRotateControls();
       render();
     }
   }
@@ -575,17 +657,19 @@ export function mountPaint(app) {
     if (!image) return;
     if (!rotDragBefore) {
       dropSelection();
-      rotDragBefore = clone(image);
+      rotDragBefore = { image: clone(image), rot: cloneRotateState(rotState) };
     }
-    const deg = Number($('#paint-rot-slider').value) || 0;
-    $('#paint-rot-angle').value = String(deg);
-    image = rotateImage(rotDragBefore, deg);
+    const res = previewRotate(rotDragBefore.rot, rotDragBefore.image, $('#paint-rot-slider').value, currentPivot());
+    if (!res) return;
+    rotState = res.state;
+    image = res.image;
+    syncRotateControls();
     render();
   });
   $('#paint-rot-slider').addEventListener('change', () => applyRotate($('#paint-rot-slider').value));
   $('#paint-rot-angle').addEventListener('change', () => applyRotate($('#paint-rot-angle').value));
-  $('#paint-rot-minus15').addEventListener('click', () => applyRotate(-15));
-  $('#paint-rot-plus15').addEventListener('click', () => applyRotate(15));
+  $('#paint-rot-minus15').addEventListener('click', () => applyRotate(rotState.angle - 15));
+  $('#paint-rot-plus15').addEventListener('click', () => applyRotate(rotState.angle + 15));
   $('#paint-save').addEventListener('click', () => image && savePng(`${name}.png`, fillKey(image)));
   $('#paint-save-selection').addEventListener('click', () => {
     if (!image) return;
@@ -605,8 +689,9 @@ export function mountPaint(app) {
     const before = image;
     const res = mergeSimilarColors(image, { threshold });
     if (res.changedPixels > 0) {
-      history.push(before);
+      history.push(before, rotState);
       image = res.image;
+      rotState = invalidateRotateBase(rotState);
       changed();
     }
     $('#paint-clean-status').textContent = `${res.beforeCount}색 → ${res.afterCount}색 (${res.changedPixels}칸 정리)`;
@@ -621,6 +706,7 @@ export function mountPaint(app) {
   // 어디서 온 그림이든 배경 초록 칸은 투명으로 바꿔 받습니다.
   function load(next, nextName) {
     resetRotateControls();
+    rotPivot = null;
     sel = marquee = null;
     image = dropKey(next);
     name = nextName || '그림';
@@ -630,7 +716,7 @@ export function mountPaint(app) {
       selectedGuide = guides.length ? Math.min(selectedGuide, guides.length - 1) : -1;
       app.toast(`대볼 영역의 그림판 크기가 편집 그림 크기(${image.width}×${image.height})와 달라 뺐습니다`);
     }
-    history = new History();
+    history = new PaintHistory();
     $('#paint-clean-status').textContent = '';
     requestAnimationFrame(fit);
     changed();
@@ -665,8 +751,9 @@ export function mountPaint(app) {
       }
       guides = loadedGuides;
       selectedGuide = guides.length ? guides.length - 1 : -1;
-      if (!saved?.png) { resetRotateControls(); render(); return; }
+      if (!saved?.png) { resetRotateControls(); rotPivot = null; render(); return; }
       resetRotateControls();
+      rotPivot = null;
       sel = marquee = null;
       image = dropKey(await readDataUrl(saved.png));
       name = saved.name || '그림';

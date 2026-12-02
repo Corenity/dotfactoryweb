@@ -187,11 +187,13 @@ export function shiftPixels(img, dx, dy) {
   return out;
 }
 
-/** 그림 전체를 가운데 중심으로 degrees 만큼 최근접 회전한 새 그림입니다. 캔버스 크기는 그대로입니다. */
-export function rotateImage(img, degrees) {
+/** 그림 전체를 기준점(기본: 한가운데) 중심으로 degrees 만큼 최근접 회전한 새 그림입니다. 캔버스 크기는 그대로입니다. */
+export function rotateImage(img, degrees, pivot = null) {
   const deg = Number(degrees);
   if (!Number.isFinite(deg) || deg === 0) return clone(img);
-  return rotateNearest(img, (img.width - 1) / 2, (img.height - 1) / 2, deg);
+  const cx = Number.isFinite(pivot?.x) ? pivot.x : (img.width - 1) / 2;
+  const cy = Number.isFinite(pivot?.y) ? pivot.y : (img.height - 1) / 2;
+  return rotateNearest(img, cx, cy, deg);
 }
 
 /** 되돌리기 · 다시하기. 한 번의 붓질(손가락을 뗄 때까지)을 한 단계로 담습니다. */
@@ -211,6 +213,70 @@ export class History {
   redo(current) {
     if (!this.redoStack.length) return null;
     this.undoStack.push(clone(current));
+    return this.redoStack.pop();
+  }
+  get canUndo() { return this.undoStack.length > 0; }
+  get canRedo() { return this.redoStack.length > 0; }
+}
+
+/** 회전 각도를 -180~180 범위로 맞춥니다. 숫자가 아니면 null을 돌려줍니다. */
+export function clampRotateAngle(degrees) {
+  const n = Number(degrees);
+  if (!Number.isFinite(n)) return null;
+  return Math.max(-180, Math.min(180, n));
+}
+
+/** 편집 화면의 누적 회전 상태를 만듭니다. */
+export function createRotateState() {
+  return { angle: 0, baseImage: null, baseAngle: 0 };
+}
+
+/** 누적 회전 상태를 깊은 복사합니다. */
+export function cloneRotateState(rot) {
+  if (!rot) return createRotateState();
+  return {
+    angle: Number.isFinite(rot.angle) ? rot.angle : 0,
+    baseImage: rot.baseImage ? clone(rot.baseImage) : null,
+    baseAngle: Number.isFinite(rot.baseAngle) ? rot.baseAngle : 0,
+  };
+}
+
+/** 회전이 아닌 편집이나 기준점 이동 뒤, 현재 각도는 유지하고 다음 회전의 기준 그림만 새로 잡게 비웁니다. */
+export function invalidateRotateBase(rot) {
+  const angle = Number.isFinite(rot?.angle) ? rot.angle : 0;
+  return { angle, baseImage: null, baseAngle: angle };
+}
+
+/** 기준 그림과 기준 각도를 바탕으로 targetAngle에 맞는 회전 결과와 다음 상태를 계산합니다. */
+export function previewRotate(rot, currentImage, targetAngle, pivot = null) {
+  const nextAngle = clampRotateAngle(targetAngle);
+  if (nextAngle === null || !currentImage) return null;
+  const curAngle = Number.isFinite(rot?.angle) ? rot.angle : 0;
+  const baseImage = rot?.baseImage ? clone(rot.baseImage) : clone(currentImage);
+  const baseAngle = rot?.baseImage ? (Number.isFinite(rot.baseAngle) ? rot.baseAngle : 0) : curAngle;
+  const nextImage = rotateImage(baseImage, nextAngle - baseAngle, pivot);
+  return {
+    image: nextImage,
+    state: { angle: nextAngle, baseImage, baseAngle },
+  };
+}
+
+/** 그림과 누적 회전 상태를 함께 담는 편집 되돌리기 · 다시하기입니다. */
+export class PaintHistory {
+  constructor(limit = UNDO_LIMIT) { this.limit = limit; this.undoStack = []; this.redoStack = []; }
+  push(image, rot = null) {
+    this.undoStack.push({ image: clone(image), rot: cloneRotateState(rot) });
+    if (this.undoStack.length > this.limit) this.undoStack.shift();
+    this.redoStack = [];
+  }
+  undo(currentImage, currentRot = null) {
+    if (!this.undoStack.length) return null;
+    this.redoStack.push({ image: clone(currentImage), rot: cloneRotateState(currentRot) });
+    return this.undoStack.pop();
+  }
+  redo(currentImage, currentRot = null) {
+    if (!this.redoStack.length) return null;
+    this.undoStack.push({ image: clone(currentImage), rot: cloneRotateState(currentRot) });
     return this.redoStack.pop();
   }
   get canUndo() { return this.undoStack.length > 0; }
