@@ -1,5 +1,5 @@
 // 키잡기 타임라인 — 뼈마다 키 줄, 시간 눈금, 빨간 시간 막대와 키 말풍선을 그립니다.
-import { frameTimes, hasKey } from './core/motion.js';
+import { frameTimes, hasKey, motionTimelinePageDelta } from './core/motion.js';
 
 export const TIMELINE_NAME_WIDTH = 56;
 export const TIMELINE_RULER_HEIGHT = 44;
@@ -60,6 +60,8 @@ const formatTick = time => String(Number(time.toFixed(3)));
 
 export function mountMotionTimeline(els, hooks) {
   const { scroller, grid, corner, boneAdd, pop, addKey, posKey, rotKey, dropKey } = els;
+  const header = document.querySelector('.top');
+  const toolbar = scroller.closest('#rig').querySelector('.rig-tools');
   let width = TIMELINE_MIN_CELL;
   let times = [];
   let pending = null;
@@ -224,9 +226,20 @@ export function mountMotionTimeline(els, hooks) {
     render,
     moveHead,
     close,
-    reveal(name) {
+    reveal(name, { page = false } = {}) {
       const row = [...grid.querySelectorAll('.motion-keys-name')].find(item => item.dataset.bone === name);
-      if (row) scroller.scrollTop = timelineRevealTop(scroller.scrollTop, scroller.clientHeight, row.offsetTop);
+      if (!row) return;
+      scroller.scrollTop = timelineRevealTop(scroller.scrollTop, scroller.clientHeight, row.offsetTop);
+      if (!page) return;
+
+      const rect = row.getBoundingClientRect();
+      const viewport = window.visualViewport;
+      const viewportTop = viewport?.offsetTop ?? 0;
+      const viewportBottom = viewportTop + (viewport?.height ?? window.innerHeight);
+      const safeBottom = parseFloat(getComputedStyle(document.body).paddingBottom) || 0;
+      const visibleTop = Math.max(viewportTop, header.getBoundingClientRect().bottom, toolbar.getBoundingClientRect().bottom);
+      const delta = motionTimelinePageDelta(rect.top, rect.bottom, visibleTop, viewportBottom - safeBottom - 8);
+      if (delta) window.scrollBy(0, delta);
     },
   };
 }

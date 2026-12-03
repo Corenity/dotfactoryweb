@@ -429,6 +429,7 @@ export function mountMotion(app, model) {
   }
 
   function bindPointers() {
+    let tappedJoint = false;
     stage.addEventListener('pointerdown', event => {
       if (event.pointerType === 'mouse' && event.button !== 0) return;
       stage.setPointerCapture(event.pointerId);
@@ -436,6 +437,7 @@ export function mountMotion(app, model) {
       if (pointers.size === 1) {
         const hit = hitBone(event.clientX, event.clientY);
         if (hit) {
+          tappedJoint = true;
           stop(); selected = hit;
           if (!panel.hidden) model.selectBone?.(selected);
           if (!motion()) { refresh(); keys.reveal(selected); return; }
@@ -446,6 +448,7 @@ export function mountMotion(app, model) {
           keys.reveal(selected);
         }
       } else if (pointers.size === 2) {
+        tappedJoint = false;
         dragging = null;
         dragBefore = null;
         const points = [...pointers.values()];
@@ -480,6 +483,10 @@ export function mountMotion(app, model) {
       }
       if (pointers.size < 2) panning = null;
       if (!pointers.size) {
+        if (event.type === 'pointerup' && tappedJoint && !dragging?.changed && !panel.hidden) {
+          keys.reveal(selected, { page: true });
+        }
+        tappedJoint = false;
         dragging = null;
         dragBefore = null;
       }

@@ -5,6 +5,8 @@
 .rig-motion-only { display: grid; gap: 8px; width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }
 .rig-motion-only[hidden] { display: none; }
 .motion-loaded-content { display: grid; gap: 8px; min-width: 0; }
+/* 브라우저 도구막대가 다시 보일 때도 마지막 줄 아래에 밀 수 있는 여유를 둡니다. */
+.motion-loaded-content { padding-bottom: calc(100lvh - 100svh); }
 .motion-rig-empty .motion-edit-bars { display: none; }
 .motion-side-actions { flex-shrink: 0; display: flex; flex-direction: column; gap: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
 .motion-side-actions > .btn { width: 100%; min-width: 0; min-height: 36px; height: 36px; padding: 0; font-size: 12px; }
@@ -12,7 +14,14 @@
 #rig.rig-mode-motion .rig-piece-tree-row { display: none; }
 
 /* 뼈별 키 줄: 뼈 이름 칸과 눈금은 붙박이이고 키 줄만 옆 · 위아래로 밉니다. */
-.motion-keys { max-height: 268px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: #1b1b20; overscroll-behavior: contain; }
+.motion-keys {
+  max-height: 268px;
+  /* 붙박이 메뉴와 뼈대 도구 줄(52px), 위아래 여백(24px)을 뺍니다. */
+  max-height: clamp(78px, calc(100svh - var(--top-h, 61px) - 76px - env(safe-area-inset-top) - env(safe-area-inset-bottom)), 268px);
+  overflow: auto;
+  border: 1px solid var(--line); border-radius: 8px; background: #1b1b20;
+  overscroll-behavior-x: contain;
+}
 .motion-keys-grid { position: relative; display: grid; grid-template-columns: 56px var(--lanes, 1fr); grid-template-rows: 44px; grid-auto-rows: 30px; row-gap: 2px; width: max-content; min-width: 100%; }
 .motion-keys-corner { position: sticky; left: 0; top: 0; z-index: 5; display: flex; align-items: center; padding: 0 4px; background: #1b1b20; }
 .motion-keys-corner .btn { width: 100%; min-width: 0; min-height: 44px; height: 44px; padding: 0; font-size: 12.5px; }

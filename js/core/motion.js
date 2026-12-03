@@ -117,6 +117,13 @@ export function hasKey(motion, boneName, time) {
   return Boolean(track && track.times.some(value => Math.abs(value - time) <= EPSILON));
 }
 
+/** 실제 보이는 화면 안에 뼈 줄 전체를 두는 데 필요한 세로 이동 거리입니다. */
+export function motionTimelinePageDelta(rowTop, rowBottom, visibleTop, visibleBottom) {
+  if (rowBottom > visibleBottom) return rowBottom - visibleBottom;
+  if (rowTop < visibleTop) return rowTop - visibleTop;
+  return 0;
+}
+
 /** 열린 P/R 줄이 아직 현재 키를 다루는지 확인하고 그 키 값을 돌려줍니다. */
 export function reconcileMotionBar(bar, { motionName, boneName, time, motion } = {}) {
   if (!bar || bar.motionName !== motionName || bar.boneName !== boneName
