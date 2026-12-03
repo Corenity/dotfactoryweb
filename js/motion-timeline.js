@@ -1,5 +1,5 @@
 // 키잡기 타임라인 — 뼈마다 키 줄, 시간 눈금, 빨간 시간 막대와 키 말풍선을 그립니다.
-import { frameTimes, hasKey, motionTimelinePageDelta } from './core/motion.js';
+import { frameTimes, hasKey, motionKeyPopoverPlacement, motionTimelinePageDelta } from './core/motion.js';
 
 export const TIMELINE_NAME_WIDTH = 56;
 export const TIMELINE_RULER_HEIGHT = 44;
@@ -63,8 +63,10 @@ export function mountMotionTimeline(els, hooks) {
   const header = document.querySelector('.top');
   const toolbar = scroller.closest('#rig').querySelector('.rig-tools');
   let width = TIMELINE_MIN_CELL;
+  let layoutWidth = 0;
   let times = [];
   let pending = null;
+  let popFrame = 0;
   let head = null, mark = null;
 
   const slotIndex = time => {
@@ -83,12 +85,13 @@ export function mountMotionTimeline(els, hooks) {
   }
 
   function render() {
-    const { ready, bones, motion, selected, time } = hooks.read();
+    const { ready, bones, motion, motionName, selected, time, bar } = hooks.read();
     for (const child of [...grid.children]) if (child !== corner) child.remove();
     head = mark = null;
     boneAdd.classList.toggle('primary', !ready);
     times = motion ? frameTimes(motion) : [];
-    const available = (scroller.clientWidth || 320) - TIMELINE_NAME_WIDTH - 2;
+    layoutWidth = scroller.clientWidth;
+    const available = (layoutWidth || 320) - TIMELINE_NAME_WIDTH - 2;
     width = timelineCellWidth(times.length || 1, available);
     const lanesWidth = Math.max(available, (times.length || 1) * width);
     grid.style.setProperty('--lanes', `${lanesWidth}px`);
@@ -151,7 +154,7 @@ export function mountMotionTimeline(els, hooks) {
     head.className = 'motion-head';
     grid.append(head);
     moveHead();
-    if (pending) placePop();
+    if (pending) syncPop(motionName, selected, time, bar);
   }
 
   function close() {
@@ -160,44 +163,77 @@ export function mountMotionTimeline(els, hooks) {
     grid.querySelector('.motion-cell-pending')?.remove();
   }
 
-  function placePop() {
-    const { motion, bar } = hooks.read();
+  function syncPop(motionName, selected, time, bar) {
+    if (pending.motionName !== motionName || pending.bone !== selected || pending.time !== time) { close(); return; }
+    const index = times.indexOf(pending.time);
     const track = lane(pending.bone);
-    if (!motion || !track || pending.index >= times.length) { close(); return; }
-    const keyed = hasKey(motion, pending.bone, times[pending.index]);
-    let anchor = track.querySelector(`.motion-key[data-index="${pending.index}"]`);
-    track.querySelector('.motion-cell-pending')?.remove();
+    if (!track || index < 0) { close(); return; }
+    let anchor = track.querySelector(`.motion-key[data-index="${index}"]`);
+    const keyed = Boolean(anchor);
+    if (pending.keyed && !keyed) { close(); return; }
+    pending.keyed = keyed;
     if (!anchor) {
       anchor = document.createElement('span');
       anchor.className = 'motion-cell-pending';
-      anchor.style.left = `${pending.index * width}px`;
+      anchor.style.left = `${index * width}px`;
       anchor.style.width = `${width}px`;
       track.append(anchor);
     }
+    pending.anchor = anchor;
     addKey.hidden = keyed;
     for (const button of [posKey, rotKey, dropKey]) button.hidden = !keyed;
-    posKey.setAttribute('aria-pressed', String(bar === 'P'));
-    rotKey.setAttribute('aria-pressed', String(bar === 'R'));
+    syncPopBar(bar);
     pop.hidden = false;
-    const rect = anchor.getBoundingClientRect(), view = scroller.getBoundingClientRect();
-    if (rect.right <= view.left + TIMELINE_NAME_WIDTH || rect.left >= view.right || rect.bottom <= view.top + TIMELINE_RULER_HEIGHT || rect.top >= view.bottom) { close(); return; }
-    const popWidth = pop.offsetWidth, popHeight = pop.offsetHeight;
-    const left = Math.max(4, Math.min(window.innerWidth - popWidth - 4, rect.left + rect.width / 2 - popWidth / 2));
-    const below = rect.top - popHeight - 8 < 4;
-    pop.style.left = `${Math.round(left)}px`;
-    pop.style.top = `${Math.round(below ? rect.bottom + 8 : rect.top - popHeight - 8)}px`;
-    pop.style.setProperty('--ax', `${Math.round(rect.left + rect.width / 2 - left)}px`);
-    pop.classList.toggle('below', below);
+    queuePopPlacement();
   }
 
-  function open(bone, index) {
-    pending = { bone, index };
+  function syncPopBar(bar) {
+    posKey.setAttribute('aria-pressed', String(bar === 'P'));
+    rotKey.setAttribute('aria-pressed', String(bar === 'R'));
+  }
+
+  function placePop() {
+    const visual = window.visualViewport;
+    const left = visual?.offsetLeft ?? 0;
+    const top = visual?.offsetTop ?? 0;
+    const viewport = {
+      left, top,
+      right: left + (visual?.width ?? window.innerWidth),
+      bottom: top + (visual?.height ?? window.innerHeight),
+    };
+    const view = scroller.getBoundingClientRect();
+    const viewLeft = view.left + scroller.clientLeft;
+    const viewTop = view.top + scroller.clientTop;
+    const timeline = {
+      left: viewLeft + TIMELINE_NAME_WIDTH,
+      top: Math.max(viewTop + TIMELINE_RULER_HEIGHT, header.getBoundingClientRect().bottom, toolbar.getBoundingClientRect().bottom),
+      right: viewLeft + scroller.clientWidth,
+      bottom: viewTop + scroller.clientHeight,
+    };
+    const placement = motionKeyPopoverPlacement(pending.anchor.getBoundingClientRect(), timeline, viewport, pop.offsetWidth, pop.offsetHeight);
+    if (!placement) { close(); return; }
+    pop.style.left = `${placement.left}px`;
+    pop.style.top = `${placement.top}px`;
+    pop.style.setProperty('--ax', `${placement.arrow}px`);
+    pop.classList.toggle('below', placement.below);
+  }
+
+  function queuePopPlacement() {
+    if (!pending || popFrame) return;
+    popFrame = requestAnimationFrame(() => {
+      popFrame = 0;
+      if (pending) placePop();
+    });
+  }
+
+  function open(bone, index, keyed = false) {
+    pending = { motionName: hooks.read().motionName, bone, time: times[index], keyed };
     hooks.seek(bone, times[index]);
   }
 
   grid.addEventListener('click', event => {
     const key = event.target.closest('.motion-key');
-    if (key) { open(key.parentElement.dataset.bone, Number(key.dataset.index)); return; }
+    if (key) { open(key.parentElement.dataset.bone, Number(key.dataset.index), true); return; }
     const track = event.target.closest('.motion-lane');
     if (track) {
       const rect = track.getBoundingClientRect();
@@ -215,15 +251,26 @@ export function mountMotionTimeline(els, hooks) {
   document.addEventListener('pointerdown', event => {
     if (pending && !pop.contains(event.target)) close();
   }, true);
-  scroller.addEventListener('scroll', () => { if (pending) placePop(); });
-  window.addEventListener('resize', close);
+  scroller.addEventListener('scroll', queuePopPlacement);
+  window.addEventListener('scroll', queuePopPlacement);
+  window.visualViewport?.addEventListener('resize', queuePopPlacement);
+  window.visualViewport?.addEventListener('scroll', queuePopPlacement);
   addKey.addEventListener('click', () => hooks.addKey());
-  posKey.addEventListener('click', () => { hooks.openBar('P'); if (pending) placePop(); });
-  rotKey.addEventListener('click', () => { hooks.openBar('R'); if (pending) placePop(); });
+  for (const [button, tool] of [[posKey, 'P'], [rotKey, 'R']]) {
+    button.addEventListener('click', () => {
+      hooks.openBar(tool);
+      syncPopBar(hooks.read().bar);
+      queuePopPlacement();
+    });
+  }
   dropKey.addEventListener('click', () => { close(); hooks.dropKey(); });
 
   return {
     render,
+    resize() {
+      if (scroller.clientWidth !== layoutWidth) render();
+      else queuePopPlacement();
+    },
     moveHead,
     close,
     reveal(name, { page = false } = {}) {

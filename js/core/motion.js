@@ -124,6 +124,26 @@ export function motionTimelinePageDelta(rowTop, rowBottom, visibleTop, visibleBo
   return 0;
 }
 
+/** 화면과 타임라인에 남아 있는 키 칸을 기준으로 말풍선을 배치합니다. */
+export function motionKeyPopoverPlacement(anchor, timeline, viewport, width, height) {
+  const leftEdge = Math.max(anchor.left, timeline.left, viewport.left);
+  const rightEdge = Math.min(anchor.right, timeline.right, viewport.right);
+  const topEdge = Math.max(anchor.top, timeline.top, viewport.top);
+  const bottomEdge = Math.min(anchor.bottom, timeline.bottom, viewport.bottom);
+  if (leftEdge >= rightEdge || topEdge >= bottomEdge) return null;
+
+  const margin = 4, gap = 8;
+  const center = (leftEdge + rightEdge) / 2;
+  const left = Math.max(viewport.left + margin, Math.min(viewport.right - width - margin, center - width / 2));
+  const aboveSpace = topEdge - gap - viewport.top - margin;
+  const belowSpace = viewport.bottom - margin - bottomEdge - gap;
+  const below = aboveSpace < height && (belowSpace >= height || belowSpace > aboveSpace);
+  const preferredTop = below ? bottomEdge + gap : topEdge - height - gap;
+  const top = Math.max(viewport.top + margin, Math.min(viewport.bottom - height - margin, preferredTop));
+  const arrow = Math.max(8, Math.min(width - 8, center - left));
+  return { left, top, arrow, below };
+}
+
 /** 열린 P/R 줄이 아직 현재 키를 다루는지 확인하고 그 키 값을 돌려줍니다. */
 export function reconcileMotionBar(bar, { motionName, boneName, time, motion } = {}) {
   if (!bar || bar.motionName !== motionName || bar.boneName !== boneName

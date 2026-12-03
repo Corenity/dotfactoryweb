@@ -246,7 +246,7 @@ export function mountMotion(app, model) {
     scroller: $('#motion-keys'), grid: $('#motion-keys-grid'), corner: $('#motion-keys-corner'), boneAdd: $('#motion-bone-add'),
     pop: $('#motion-key-pop'), addKey: $('#motion-key-add'), posKey: $('#motion-key-pos'), rotKey: $('#motion-key-rot'), dropKey: $('#motion-key-drop'),
   }, {
-    read: () => ({ ready: Boolean(model.hasRig?.()), bones: bones(), motion: motion(), selected, time: slotTime(currentTime), bar: bar?.tool || null }),
+    read: () => ({ ready: Boolean(model.hasRig?.()), bones: bones(), motion: motion(), motionName: currentName, selected, time: slotTime(currentTime), bar: bar?.tool || null }),
     seek: (name, time) => { stop(); if (name) selected = name; currentTime = time; refresh(); },
     selectBone: name => { selected = name; refresh(); },
     addKey: () => updateKey({}),
@@ -619,7 +619,7 @@ export function mountMotion(app, model) {
     }, { passive: false });
     $('#motion-bar-pos-close').addEventListener('click', () => openBar(null));
     $('#motion-bar-rot-close').addEventListener('click', () => openBar(null));
-    window.addEventListener('resize', () => { if (!panel.hidden) keys.render(); });
+    window.addEventListener('resize', () => { if (!panel.hidden) keys.resize(); });
     viewModeButton?.addEventListener('click', () => {
       const before = model.snapshot?.();
       const current = model.getVisibilityMode?.() || 'individual';
