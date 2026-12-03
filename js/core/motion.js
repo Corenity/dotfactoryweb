@@ -124,6 +124,21 @@ export function motionTimelinePageDelta(rowTop, rowBottom, visibleTop, visibleBo
   return 0;
 }
 
+/** 타임라인 안의 키가 페이지 위·아래로 완전히 가려지면 다시 보일 거리를 구합니다. */
+export function motionKeyPageDelta(anchor, timeline, viewport, stickyTop, bottomInset) {
+  const left = Math.max(anchor.left, timeline.left, viewport.left);
+  const right = Math.min(anchor.right, timeline.right, viewport.right);
+  const top = Math.max(anchor.top, timeline.top);
+  const bottom = Math.min(anchor.bottom, timeline.bottom);
+  if (left >= right || top >= bottom) return 0;
+
+  const visibleTop = Math.max(viewport.top, stickyTop);
+  if (top < viewport.bottom && bottom > visibleTop) return 0;
+  const visibleBottom = viewport.bottom - bottomInset;
+  if (visibleBottom - visibleTop < anchor.bottom - anchor.top) return 0;
+  return motionTimelinePageDelta(anchor.top, anchor.bottom, visibleTop, visibleBottom);
+}
+
 /** 화면과 타임라인에 남아 있는 키 칸을 기준으로 말풍선을 배치합니다. */
 export function motionKeyPopoverPlacement(anchor, timeline, viewport, width, height) {
   const leftEdge = Math.max(anchor.left, timeline.left, viewport.left);

@@ -247,8 +247,8 @@ export function mountMotion(app, model) {
     pop: $('#motion-key-pop'), addKey: $('#motion-key-add'), posKey: $('#motion-key-pos'), rotKey: $('#motion-key-rot'), dropKey: $('#motion-key-drop'),
   }, {
     read: () => ({ ready: Boolean(model.hasRig?.()), bones: bones(), motion: motion(), motionName: currentName, selected, time: slotTime(currentTime), bar: bar?.tool || null }),
-    seek: (name, time) => { stop(); if (name) selected = name; currentTime = time; refresh(); },
-    selectBone: name => { selected = name; refresh(); },
+    seek: (name, time) => { stop(); if (name) selected = name; currentTime = time; refreshSelection(); },
+    selectBone: name => { selected = name; refreshSelection(); },
     addKey: () => updateKey({}),
     dropKey: () => {
       const before = model.snapshot?.();
@@ -352,6 +352,14 @@ export function mountMotion(app, model) {
   function openBar(tool) {
     bar = tool ? { tool, motionName: currentName, boneName: selected, time: slotTime(currentTime) } : null;
     syncBar();
+  }
+
+  function refreshSelection() {
+    syncTreeSelection();
+    syncBar();
+    keys.syncSelection();
+    refreshKeyControls();
+    render();
   }
 
   function refresh() {

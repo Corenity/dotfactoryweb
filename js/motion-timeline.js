@@ -1,5 +1,5 @@
 // 키잡기 타임라인 — 뼈마다 키 줄, 시간 눈금, 빨간 시간 막대와 키 말풍선을 그립니다.
-import { frameTimes, hasKey, motionKeyPopoverPlacement, motionTimelinePageDelta } from './core/motion.js';
+import { frameTimes, hasKey, motionKeyPageDelta, motionKeyPopoverPlacement, motionTimelinePageDelta } from './core/motion.js';
 
 export const TIMELINE_NAME_WIDTH = 56;
 export const TIMELINE_RULER_HEIGHT = 44;
@@ -84,13 +84,18 @@ export function mountMotionTimeline(els, hooks) {
     if (reveal) scroller.scrollLeft = timelineRevealLeft(scroller.scrollLeft, scroller.clientWidth, TIMELINE_NAME_WIDTH + index * width, width);
   }
 
-  function render() {
-    const { ready, bones, motion, motionName, selected, time, bar } = hooks.read();
+  function replaceRows(rows) {
     for (const child of [...grid.children]) if (child !== corner) child.remove();
+    grid.append(rows);
+  }
+
+  function render() {
+    const { ready, bones, motion } = hooks.read();
+    layoutWidth = scroller.clientWidth;
+    const content = document.createDocumentFragment();
     head = mark = null;
     boneAdd.classList.toggle('primary', !ready);
     times = motion ? frameTimes(motion) : [];
-    layoutWidth = scroller.clientWidth;
     const available = (layoutWidth || 320) - TIMELINE_NAME_WIDTH - 2;
     width = timelineCellWidth(times.length || 1, available);
     const lanesWidth = Math.max(available, (times.length || 1) * width);
@@ -107,7 +112,7 @@ export function mountMotionTimeline(els, hooks) {
       tick.style.left = `${(index + 0.5) * width}px`;
       ruler.append(tick);
     });
-    grid.append(ruler);
+    content.append(ruler);
 
     const rows = ready ? timelineRows(bones) : [];
     if (!ready || !motion || !rows.length) {
@@ -116,7 +121,8 @@ export function mountMotionTimeline(els, hooks) {
       guide.textContent = !ready || !rows.length
         ? '「뼈 +」로 뼈 파일을 열면 여기에 뼈마다 키 줄이 생깁니다.'
         : '애니메이션이 없습니다. 「idle ▾」 목록의 「추가」로 다시 시작할 수 있습니다.';
-      grid.append(document.createElement('span'), guide);
+      content.append(document.createElement('span'), guide);
+      replaceRows(content);
       close();
       return;
     }
@@ -124,35 +130,48 @@ export function mountMotionTimeline(els, hooks) {
     mark = document.createElement('i');
     mark.className = 'motion-head-mark';
     ruler.append(mark);
-    const current = slotIndex(time);
     for (const row of rows) {
-      const on = row.name === selected;
       const name = document.createElement('button');
       name.type = 'button';
-      name.className = 'motion-keys-name' + (on ? ' on' : '');
+      name.className = 'motion-keys-name';
       name.dataset.bone = row.name;
       name.textContent = row.name;
       name.title = row.name;
       name.style.paddingLeft = `${4 + row.depth * INDENT}px`;
       const track = document.createElement('div');
-      track.className = 'motion-lane' + (on ? ' on' : '');
+      track.className = 'motion-lane';
       track.dataset.bone = row.name;
       times.forEach((value, index) => {
         if (!hasKey(motion, row.name, value)) return;
         const key = document.createElement('button');
         key.type = 'button';
-        key.className = 'motion-key' + (on && index === current ? ' selected' : '');
+        key.className = 'motion-key';
         key.dataset.index = String(index);
         key.style.left = `${index * width}px`;
         key.style.width = `${width}px`;
         key.setAttribute('aria-label', `${row.name} ${formatTick(value)}초 키`);
         track.append(key);
       });
-      grid.append(name, track);
+      content.append(name, track);
     }
     head = document.createElement('div');
     head.className = 'motion-head';
-    grid.append(head);
+    content.append(head);
+    replaceRows(content);
+    syncSelection();
+  }
+
+  function syncSelection() {
+    const { motionName, selected, time, bar } = hooks.read();
+    for (const row of grid.querySelectorAll('.motion-keys-name, .motion-lane')) {
+      row.classList.toggle('on', row.dataset.bone === selected);
+    }
+    const key = lane(selected)?.querySelector(`.motion-key[data-index="${slotIndex(time)}"]`);
+    const previous = grid.querySelector('.motion-key.selected');
+    if (key !== previous) {
+      previous?.classList.remove('selected');
+      key?.classList.add('selected');
+    }
     moveHead();
     if (pending) syncPop(motionName, selected, time, bar);
   }
@@ -172,6 +191,7 @@ export function mountMotionTimeline(els, hooks) {
     const keyed = Boolean(anchor);
     if (pending.keyed && !keyed) { close(); return; }
     pending.keyed = keyed;
+    if (!anchor && pending.anchor?.parentElement === track) anchor = pending.anchor;
     if (!anchor) {
       anchor = document.createElement('span');
       anchor.className = 'motion-cell-pending';
@@ -204,14 +224,32 @@ export function mountMotionTimeline(els, hooks) {
     const view = scroller.getBoundingClientRect();
     const viewLeft = view.left + scroller.clientLeft;
     const viewTop = view.top + scroller.clientTop;
+    const stickyTop = Math.max(header.getBoundingClientRect().bottom, toolbar.getBoundingClientRect().bottom);
     const timeline = {
       left: viewLeft + TIMELINE_NAME_WIDTH,
-      top: Math.max(viewTop + TIMELINE_RULER_HEIGHT, header.getBoundingClientRect().bottom, toolbar.getBoundingClientRect().bottom),
+      top: viewTop + TIMELINE_RULER_HEIGHT,
       right: viewLeft + scroller.clientWidth,
       bottom: viewTop + scroller.clientHeight,
     };
-    const placement = motionKeyPopoverPlacement(pending.anchor.getBoundingClientRect(), timeline, viewport, pop.offsetWidth, pop.offsetHeight);
-    if (!placement) { close(); return; }
+    const anchor = pending.anchor.getBoundingClientRect();
+    const viewportChanged = pending.viewport?.top !== viewport.top || pending.viewport?.bottom !== viewport.bottom;
+    pending.viewport = viewport;
+    const visibleTimeline = { ...timeline, top: Math.max(timeline.top, stickyTop) };
+    const placement = motionKeyPopoverPlacement(anchor, visibleTimeline, viewport, pop.offsetWidth, pop.offsetHeight);
+    if (!placement) {
+      // 보이는 화면의 경계가 바뀐 때만 보정해 일반 스크롤을 되돌리지 않습니다.
+      if (viewportChanged) {
+        const safeBottom = parseFloat(getComputedStyle(document.body).paddingBottom) || 0;
+        const delta = motionKeyPageDelta(anchor, timeline, viewport, stickyTop, safeBottom + 8);
+        if (delta) {
+          window.scrollBy(0, delta);
+          queuePopPlacement();
+          return;
+        }
+      }
+      close();
+      return;
+    }
     pop.style.left = `${placement.left}px`;
     pop.style.top = `${placement.top}px`;
     pop.style.setProperty('--ax', `${placement.arrow}px`);
@@ -227,6 +265,7 @@ export function mountMotionTimeline(els, hooks) {
   }
 
   function open(bone, index, keyed = false) {
+    if (pending) close();
     pending = { motionName: hooks.read().motionName, bone, time: times[index], keyed };
     hooks.seek(bone, times[index]);
   }
@@ -260,6 +299,7 @@ export function mountMotionTimeline(els, hooks) {
     button.addEventListener('click', () => {
       hooks.openBar(tool);
       syncPopBar(hooks.read().bar);
+      if (pending) pending.viewport = null;
       queuePopPlacement();
     });
   }
@@ -267,6 +307,7 @@ export function mountMotionTimeline(els, hooks) {
 
   return {
     render,
+    syncSelection,
     resize() {
       if (scroller.clientWidth !== layoutWidth) render();
       else queuePopPlacement();
